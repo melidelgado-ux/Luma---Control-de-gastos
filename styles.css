@@ -153,6 +153,32 @@ button {
   border-radius: 28px;
 }
 
+.demo-banner {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(143, 255, 62, 0.16);
+  color: #e9ffd6;
+  font-size: 13px;
+}
+
+.demo-banner[hidden] {
+  display: none !important;
+}
+
+.demo-banner button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-weight: 700;
+}
+
 .view {
   display: none;
 }
@@ -180,12 +206,6 @@ button {
   gap: 14px;
 }
 
-.month-toolbar {
-  display: flex;
-  justify-content: center;
-  padding: 14px 18px 0;
-}
-
 .user-pill {
   display: flex;
   align-items: center;
@@ -196,17 +216,15 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 8px;
 }
 
-.month-nav-btn {
-  width: 34px;
-  height: 34px;
+.month-picker select {
+  width: auto;
+  min-width: 132px;
+  padding: 9px 38px 9px 12px;
   border-radius: 12px;
-}
-
-.month-nav-btn:disabled {
-  cursor: default;
-  opacity: 0.35;
+  font-size: 14px;
 }
 
 .avatar {
@@ -572,7 +590,7 @@ body.modal-open .bottom-nav {
 
 .segment {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
   gap: 8px;
   padding: 6px;
   border-radius: 22px;
@@ -734,6 +752,24 @@ body.modal-open .bottom-nav {
 
 .paid-chip {
   background: rgba(66, 230, 138, 0.22);
+}
+
+.debt-chip {
+  background: rgba(255, 190, 70, 0.2);
+  color: #ffe2a3;
+}
+
+.partial-payment-form {
+  display: grid;
+  gap: 12px;
+}
+
+.partial-payment-form .ghost-btn {
+  min-height: 48px;
+  border-radius: 16px;
+  background: rgba(45, 125, 255, 0.18);
+  color: #fff;
+  font-weight: 800;
 }
 
 .detail-grid {
@@ -1202,6 +1238,12 @@ select option {
   border-radius: 28px;
 }
 
+.income-settings-card > div:first-child { display: grid; gap: 4px; }
+.income-settings-card > div:first-child strong { font-size: 16px; }
+.income-settings-card > div:first-child small { color: var(--muted); }
+.frequency-option { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 16px; background: rgba(255, 255, 255, 0.07); }
+.frequency-option input { accent-color: var(--cyan); width: 18px; height: 18px; }
+
 .settings-link {
   display: flex;
   align-items: center;
@@ -1408,13 +1450,16 @@ select option {
 }
 
 .ghost-btn.is-loading::before {
+  display: inline-block;
   width: 14px;
   height: 14px;
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
+  margin-right: 10px;
   content: "";
   animation: login-spinner 0.7s linear infinite;
+  vertical-align: middle;
 }
 
 .login-status {
@@ -1423,6 +1468,11 @@ select option {
   font-size: 0.9rem;
   line-height: 1.4;
   text-align: center;
+}
+
+#googleLoginStatus:not([hidden]) {
+  color: var(--text);
+  font-weight: 600;
 }
 
 @keyframes login-spinner {
