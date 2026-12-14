@@ -17,29 +17,18 @@
             <h1>Luma</h1>
             <p>Gastos, ingresos, freelo y dólar en un solo lugar. Menos planilla, más control.</p>
           </div>
-          <form class="login-form glass" id="loginForm" novalidate>
-            <label>
-              Cómo te llamamos
-              <input id="loginName" autocomplete="name" placeholder="Tu nombre o apodo">
-            </label>
-            <label>
-              Email
-              <input id="loginEmail" type="email" autocomplete="email" placeholder="donde guardar tu tablero">
-            </label>
-            <button class="primary-btn" type="submit">Entrar a mi tablero</button>
-            <button class="ghost-btn" type="button" id="googleLogin">Seguir con Google</button>
-            <p class="login-status" role="note">Usá Google para volver a tu mismo tablero en otros ingresos. El acceso con nombre y email crea una sesión temporal.</p>
+          <div class="login-form glass">
+            <button class="primary-btn" type="button" id="googleLogin">Continuar con Google</button>
+            <button class="ghost-btn" type="button" id="demoLogin">Ver demo</button>
+            <p class="login-status" role="note">Con Google guardás tu tablero. La demo es temporal y sus cambios no se guardan. Si usabas un tablero temporal anterior, Google puede vincularlo para conservarlo.</p>
             <p class="login-status" id="googleLoginStatus" role="status" aria-live="polite" hidden></p>
-          </form>
+          </div>
         </section>
 
         <section class="app" id="appShell" hidden>
-          <div class="month-toolbar">
-            <div class="month-picker" aria-label="Elegir mes">
-              <button class="icon-btn month-nav-btn" type="button" id="previousMonth" aria-label="Mes anterior"><i class="fa-solid fa-chevron-left"></i></button>
-              <h1 id="monthTitle">Cargando mes…</h1>
-              <button class="icon-btn month-nav-btn" type="button" id="nextMonth" aria-label="Mes siguiente"><i class="fa-solid fa-chevron-right"></i></button>
-            </div>
+          <div class="demo-banner" id="demoNotice" role="status" hidden>
+            <span>Modo demo: los cambios no se guardan.</span>
+            <button type="button" id="exitDemo">Salir</button>
           </div>
           <div class="app-screen view active" data-view="home">
             <header class="topbar">
@@ -48,6 +37,10 @@
                 <div>
                   <p class="eyebrow" id="helloText">Hola</p>
                   <h1>Tu tablero</h1>
+                  <div class="month-picker" aria-label="Elegir mes y año">
+                    <select id="monthSelect" aria-label="Mes"></select>
+                    <select id="yearSelect" aria-label="Año"></select>
+                  </div>
                 </div>
               </div>
               <div class="top-actions">
@@ -128,6 +121,7 @@
             <section class="segment" id="expenseFilter">
               <button class="active" data-filter="all">Todos</button>
               <button data-filter="Pendiente">Pendientes</button>
+              <button data-filter="Parcial">Parciales</button>
               <button data-filter="Abonado">Abonados</button>
             </section>
             <section class="category-total glass">
@@ -189,7 +183,7 @@
             <section class="freelo-card glass">
               <p>Horas del periodo</p>
               <strong id="freeloHours">0 h</strong>
-              <span>A cobrar aprox. el 15 del mes siguiente</span>
+              <span>Se cobra el mes siguiente; elegí la fecha en Ingresos</span>
               <div class="freelo-total" id="freeloUsd">US$ 0,00</div>
             </section>
             <section class="payment-list" id="freeloList"></section>
@@ -273,6 +267,22 @@
               <p id="profileEmail">usuario@email.com</p>
             </section>
 
+            <section class="settings-card glass income-settings-card">
+              <div>
+                <strong>Ingresos</strong>
+                <small>Elegí cómo recibís tu pago principal</small>
+                <small>Los cambios rigen desde este mes; los anteriores conservan su modalidad.</small>
+              </div>
+              <label class="frequency-option">
+                <input id="incomeFrequencyMonthly" type="radio" name="incomeFrequency" value="monthly">
+                <span>Ingreso mensual</span>
+              </label>
+              <label class="frequency-option">
+                <input id="incomeFrequencyBiweekly" type="radio" name="incomeFrequency" value="biweekly">
+                <span>Ingreso quincenal</span>
+              </label>
+            </section>
+
             <section class="settings-card glass">
               <button class="settings-link" data-target="stats">
                 <span>
@@ -298,9 +308,8 @@
             </section>
 
             <section class="settings-card glass profile-actions-card">
-              <button class="google-btn" id="linkGoogleBtn" hidden>Vincular con Google para guardar tu cuenta</button>
               <button class="google-btn" id="exportBtn">Descargar backup para Sheets</button>
-              <button class="logout-btn" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i> Cerrar sesión</button>
+              <button class="logout-btn" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i> <span id="logoutLabel">Cerrar sesión</span></button>
             </section>
           </div>
 
@@ -399,6 +408,14 @@
             Vence
             <input name="dueDate" type="date" required>
         </label>
+        <label class="switch-row">
+          <span>
+            <strong>Es una deuda</strong>
+            <small>Marcar una deuda anterior</small>
+          </span>
+          <input name="isDebt" type="checkbox">
+          <i aria-hidden="true"></i>
+        </label>
         <label>
           Estado
           <select name="status">
@@ -471,11 +488,21 @@
     <dialog class="modal glass" id="incomeModal">
       <form id="incomeForm" method="dialog">
         <div class="modal-head">
-          <h2>Ingreso extra</h2>
+          <h2>Nuevo movimiento</h2>
           <button type="button" class="icon-btn modal-close" data-close="incomeModal"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <label>
-          Descripción
+          Tipo
+          <select name="type">
+            <option value="payment">Pago</option>
+            <option value="extra">Ingreso extra</option>
+            <option value="health">Seguro de salud</option>
+            <option value="freelo">Freelo</option>
+            <option value="discount">Descuento</option>
+          </select>
+        </label>
+        <label>
+          Título
           <input name="detail" required>
         </label>
         <div class="time-grid">
@@ -495,7 +522,11 @@
           Fecha de pago
           <input name="date" type="date" required>
         </label>
-        <button class="primary-btn" type="submit">Guardar ingreso</button>
+        <div class="time-grid">
+          <label>Período desde<input name="periodStart" type="date" required></label>
+          <label>Período hasta<input name="periodEnd" type="date" required></label>
+        </div>
+        <button class="primary-btn" type="submit">Guardar movimiento</button>
       </form>
     </dialog>
 
