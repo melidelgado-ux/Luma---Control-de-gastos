@@ -5,7 +5,7 @@
 - Es una aplicación web estática sin `package.json`, gestor de paquetes ni proceso de build identificado.
 - La interfaz está en `index.html`, los estilos en `styles.css` y la lógica en `app.js`.
 - `app.js` importa Firebase JS SDK 10.12.5 como módulos ES desde `gstatic.com`.
-- Firebase Authentication admite ingreso anónimo con nombre/email y acceso con Google.
+- Firebase Authentication usa Google para entrar a un tablero persistente. La demo funciona solo en memoria y no se guarda en Firestore.
 - Firestore guarda el estado de la app en `users/{uid}`. Las reglas limitan lectura y escritura a la sesión cuyo UID coincide con el ID del documento.
 - Los cambios de estado se guardan en Firestore con un debounce de 250 ms; no se usa localStorage como persistencia activa. Se limpia una clave heredada del prototipo.
 - La interfaz ofrece exportación de respaldo CSV.
