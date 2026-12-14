@@ -3,11 +3,9 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
-  signInAnonymously,
   signInWithPopup,
   linkWithPopup,
   signOut,
-  updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   doc,
@@ -24,6 +22,7 @@ const FIREBASE_REQUIRED_KEYS = ["apiKey", "authDomain", "projectId", "appId"];
 const today = new Date();
 today.setHours(12, 0, 0, 0);
 let selectedMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+const currentMonthKey = selectedMonthKey;
 const FRELO_RATE_USD = 10;
 const INCOME_TYPES = [
   "first_half",
@@ -32,9 +31,10 @@ const INCOME_TYPES = [
   "second_discount",
   "health",
   "freelo",
-  "extra"
+  "extra",
+  "payment",
+  "discount"
 ];
-const FIXED_INCOME_TYPES = INCOME_TYPES.filter((type) => type !== "extra");
 const INCOME_LABELS = {
   first_half: "Primera quincena",
   first_discount: "Descuento primera quincena",
@@ -42,7 +42,9 @@ const INCOME_LABELS = {
   second_discount: "Descuento segunda quincena",
   health: "Seguro salud",
   freelo: "Freelo",
-  extra: "Ingreso extra"
+  extra: "Ingreso extra",
+  payment: "Pago",
+  discount: "Descuento"
 };
 const CATEGORY_ICON_OPTIONS = [
   { icon: "fa-credit-card", label: "Tarjeta" },
@@ -75,8 +77,10 @@ const CHART_TONES = ["blue", "purple", "green", "amber", "pink", "cyan", "lime",
 
 const initialState = {
   user: null,
+  incomeSettings: { changes: [{ from: "0000-01", frequency: "biweekly" }] },
   incomeUsd: 0,
   incomes: [],
+  deletedIncomeKeys: [],
   expenses: [],
   rates: [],
   freelo: [],
@@ -85,6 +89,93 @@ const initialState = {
   expenseFilter: "all",
   statsMode: "usd"
 };
+
+function createDemoState() {
+  const month = currentMonthKey;
+  const monthStart = monthDate(month, 1);
+  const monthEnd = monthDate(month, new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate());
+  const previousMonth = previousMonthKey(month);
+  return normalizeState({
+    ...clone(initialState),
+    user: { name: "Demo", email: "Vista de prueba" },
+    incomeSettings: { changes: [{ from: "0000-01", frequency: "monthly" }] },
+    rates: [{ id: "demo-rate", date: monthStart, rate: 1200 }],
+    incomes: [
+      {
+        id: "demo-payment",
+        type: "payment",
+        detail: "Pago mensual",
+        month,
+        date: monthDate(month, 5),
+        periodStart: monthStart,
+        periodEnd: monthEnd,
+        currency: "ARS",
+        amountOriginal: 1450000
+      },
+      {
+        id: "demo-freelo-payment",
+        type: "freelo",
+        detail: "Freelo",
+        month,
+        date: monthDate(month, 18),
+        periodStart: monthDate(previousMonth, 1),
+        periodEnd: monthDate(previousMonth, new Date(Number(previousMonth.slice(0, 4)), Number(previousMonth.slice(5, 7)), 0).getDate()),
+        currency: "USD",
+        amountOriginal: 320,
+        hourlyRate: FRELO_RATE_USD,
+        info: "10 USD/h · horas del mes anterior"
+      },
+      {
+        id: "demo-extra",
+        type: "extra",
+        detail: "Proyecto de diseño",
+        month,
+        date: monthDate(month, 20),
+        periodStart: monthStart,
+        periodEnd: monthEnd,
+        currency: "USD",
+        amountOriginal: 180
+      }
+    ],
+    expenses: [
+      {
+        id: "demo-expense-paid",
+        detail: "Internet",
+        category: "Servicios",
+        currency: "ARS",
+        amountOriginal: 32000,
+        amountArs: 32000,
+        dueDate: monthDate(month, 8),
+        status: "Abonado",
+        recurring: false
+      },
+      {
+        id: "demo-expense-pending",
+        detail: "Alquiler",
+        category: "Casa",
+        currency: "ARS",
+        amountOriginal: 420000,
+        amountArs: 420000,
+        dueDate: monthDate(month, 25),
+        status: "Pendiente",
+        recurring: false
+      }
+    ],
+    freelo: [
+      {
+        id: "demo-freelo-hours",
+        task: "Diseño de identidad",
+        project: "Estudio Aurora",
+        date: monthDate(previousMonth, 12),
+        start: "09:00",
+        end: "13:00",
+        hours: 4
+      }
+    ],
+    projects: [{ name: "Estudio Aurora", active: true }],
+    categories: ["Servicios", "Casa"]
+  });
+}
 
 let state = normalizeState(clone(initialState));
 let selectedFreeloId = null;
@@ -99,7 +190,9 @@ let auth = null;
 let db = null;
 let currentUser = null;
 let authReady = false;
-let pendingLoginProfile = null;
+let isDemoMode = false;
+let loginRequestInProgress = false;
+let loginStatusTimer = null;
 let saveTimer = null;
 
 const $ = (selector) => document.querySelector(selector);
@@ -110,15 +203,30 @@ function clone(value) {
 }
 
 function normalizeState(nextState) {
+  nextState.deletedIncomeKeys = Array.isArray(nextState.deletedIncomeKeys) ? nextState.deletedIncomeKeys : [];
+  const incomeChanges = nextState.incomeSettings?.changes || [{
+    from: "0000-01",
+    frequency: nextState.incomeSettings?.frequency === "monthly" ? "monthly" : "biweekly"
+  }];
+  nextState.incomeSettings = {
+    changes: incomeChanges
+      .filter((change) => /^\d{4}-\d{2}$/.test(change.from))
+      .map((change) => ({ from: change.from, frequency: change.frequency === "monthly" ? "monthly" : "biweekly" }))
+      .sort((a, b) => a.from.localeCompare(b.from))
+  };
   nextState.incomes = (nextState.incomes || []).map(normalizeIncome);
   materializeFixedIncomes(nextState);
   nextState.expenses = nextState.expenses.map((expense) => ({
     ...expense,
     currency: expense.currency || "ARS",
     amountOriginal: expense.amountOriginal ?? expense.amountArs,
+    paidAmountOriginal: expense.paidAmountOriginal ?? (expense.status === "Abonado" ? Number(expense.amountOriginal ?? expense.amountArs) : 0),
+    payments: Array.isArray(expense.payments) ? expense.payments : [],
     recurring: Boolean(expense.recurring)
   }));
   materializeRecurringExpenses(nextState);
+  materializeDebtCarryovers(nextState);
+  reconcileAllDebtCarryovers(nextState);
   const expenseCategories = nextState.expenses.map((expense) => expense.category).filter(Boolean);
   const storedProjects = (nextState.projects || []).map((project) => {
     if (typeof project === "string") return { name: project, active: true };
@@ -132,6 +240,12 @@ function normalizeState(nextState) {
   return nextState;
 }
 
+function incomeFrequencyFor(monthKey) {
+  return state.incomeSettings.changes
+    .filter((change) => change.from <= monthKey)
+    .at(-1)?.frequency || "biweekly";
+}
+
 function normalizeIncome(income) {
   return {
     ...income,
@@ -140,14 +254,10 @@ function normalizeIncome(income) {
     currency: income.currency || "USD",
     amountOriginal: Number(income.amountOriginal || 0),
     date: income.date || `${selectedMonthKey}-01`,
-    month: income.month || income.date?.slice(0, 7) || selectedMonthKey
+    month: income.month || income.date?.slice(0, 7) || selectedMonthKey,
+    periodStart: income.periodStart || income.date || `${selectedMonthKey}-01`,
+    periodEnd: income.periodEnd || income.date || `${selectedMonthKey}-01`
   };
-}
-
-function monthLabelFor(key) {
-  const [year, month] = key.split("-").map(Number);
-  const label = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(new Date(year, month - 1, 1));
-  return label.charAt(0).toLocaleUpperCase("es-AR") + label.slice(1);
 }
 
 function shiftMonthKey(key, amount) {
@@ -164,61 +274,131 @@ function setSelectedMonth(key) {
   selectedMonthKey = key;
   materializeFixedIncomes(state);
   materializeRecurringExpenses(state);
+  materializeDebtCarryovers(state);
+  reconcileAllDebtCarryovers(state);
   saveState();
   render();
 }
 
-$("#previousMonth").addEventListener("click", () => setSelectedMonth(shiftMonthKey(selectedMonthKey, -1)));
-$("#nextMonth").addEventListener("click", () => {
-  const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-  const nextMonthKey = shiftMonthKey(selectedMonthKey, 1);
-  if (nextMonthKey <= currentMonthKey) setSelectedMonth(nextMonthKey);
-});
+function availableMonthKeys() {
+  const months = new Set();
+  const addDate = (value) => {
+    const monthKey = typeof value === "string" ? value.slice(0, 7) : "";
+    if (/^\d{4}-\d{2}$/.test(monthKey)) months.add(monthKey);
+  };
+
+  addDate(selectedMonthKey);
+  state.expenses.forEach((expense) => addDate(expense.dueDate || expense.date));
+  state.incomes.forEach((income) => {
+    addDate(income.month);
+    addDate(income.date);
+    addDate(income.periodStart);
+    addDate(income.periodEnd);
+  });
+  state.rates.forEach((rate) => addDate(rate.date));
+  state.freelo.forEach((entry) => addDate(entry.date));
+  (state.incomeSettings?.changes || [])
+    .filter((change) => change.from !== "0000-01")
+    .forEach((change) => addDate(change.from));
+
+  const currentMonthKey = todayDateInput().slice(0, 7);
+  addDate(currentMonthKey);
+  for (let offset = 1; offset <= 12; offset += 1) {
+    addDate(shiftMonthKey(currentMonthKey, offset));
+  }
+  return [...months].sort();
+}
+
+function renderMonthPicker() {
+  const [year, month] = selectedMonthKey.split("-");
+  const availableMonths = availableMonthKeys();
+  const years = [...new Set(availableMonths.map((key) => key.slice(0, 4)))];
+  const monthsForYear = availableMonths.filter((key) => key.startsWith(year + "-"));
+  const monthOptions = monthsForYear.map((key) => {
+    const [optionYear, optionMonth] = key.split("-").map(Number);
+    const label = new Intl.DateTimeFormat("es-AR", { month: "long" }).format(new Date(optionYear, optionMonth - 1, 1));
+    return "<option value=\"" + String(optionMonth).padStart(2, "0") + "\">" + label.charAt(0).toLocaleUpperCase("es-AR") + label.slice(1) + "</option>";
+  });
+  const yearOptions = years.map((optionYear) => "<option value=\"" + optionYear + "\">" + optionYear + "</option>");
+
+  $("#monthSelect").innerHTML = monthOptions.join("");
+  $("#yearSelect").innerHTML = yearOptions.join("");
+  $("#monthSelect").value = month;
+  $("#yearSelect").value = year;
+}
+
+function changeSelectedMonthFromPicker() {
+  const month = $("#monthSelect").value;
+  const year = $("#yearSelect").value;
+  if (month && year) setSelectedMonth(year + "-" + month);
+}
+
+function changeSelectedYearFromPicker() {
+  const year = $("#yearSelect").value;
+  const monthsInYear = availableMonthKeys().filter((key) => key.startsWith(year + "-"));
+  if (!monthsInYear.length) return;
+  const currentOrdinal = Number(selectedMonthKey.slice(0, 4)) * 12 + Number(selectedMonthKey.slice(5, 7));
+  const closestMonth = monthsInYear.reduce((closest, key) => {
+    const ordinal = Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7));
+    const closestOrdinal = Number(closest.slice(0, 4)) * 12 + Number(closest.slice(5, 7));
+    return Math.abs(ordinal - currentOrdinal) < Math.abs(closestOrdinal - currentOrdinal) ? key : closest;
+  });
+  setSelectedMonth(closestMonth);
+}
+
+$("#monthSelect").addEventListener("change", changeSelectedMonthFromPicker);
+$("#yearSelect").addEventListener("change", changeSelectedYearFromPicker);
 
 function monthDate(key, day) {
   return `${key}-${String(day).padStart(2, "0")}`;
 }
 
-function previousMonthFreeloEntries() {
-  const previousKey = previousMonthKey();
-  return state.freelo.filter((entry) => entry.date.startsWith(previousKey));
+function todayDateInput() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function previousMonthFreeloHours(entries = state.freelo) {
-  const previousKey = previousMonthKey();
+function previousMonthFreeloHours(entries = state.freelo, paymentMonthKey = selectedMonthKey) {
+  const workMonthKey = previousMonthKey(paymentMonthKey);
   return entries
-    .filter((entry) => entry.date.startsWith(previousKey))
+    .filter((entry) => entry.date.startsWith(workMonthKey))
     .reduce((sum, entry) => sum + entry.hours, 0);
 }
 
-function freeloIncomeAmount(entries = state.freelo, hourlyRate = FRELO_RATE_USD) {
-  return previousMonthFreeloHours(entries) * hourlyRate;
+function freeloIncomeAmount(entries = state.freelo, hourlyRate = FRELO_RATE_USD, paymentMonthKey = selectedMonthKey) {
+  return previousMonthFreeloHours(entries, paymentMonthKey) * hourlyRate;
 }
 
-function freeloHourlyRateForSelectedMonth() {
-  const income = state.incomes.find((item) => item.month === selectedMonthKey && item.type === "freelo");
+function refreshFreeloIncome(nextState, paymentMonthKey) {
+  const workMonthKey = previousMonthKey(paymentMonthKey);
+  const hours = previousMonthFreeloHours(nextState.freelo, paymentMonthKey);
+  const income = nextState.incomes.find((item) => item.month === paymentMonthKey && item.type === "freelo");
+  if (!income) return;
+  income.periodStart = monthDate(workMonthKey, 1);
+  income.periodEnd = monthDate(workMonthKey, new Date(Number(workMonthKey.slice(0, 4)), Number(workMonthKey.slice(5, 7)), 0).getDate());
+  if (!income.manualOverride) {
+    income.hourlyRate = Number(income.hourlyRate) || FRELO_RATE_USD;
+    income.amountOriginal = hours * income.hourlyRate;
+    income.info = `${formatNumber(income.hourlyRate)} USD/h · horas de ${workMonthKey}`;
+  }
+}
+
+function freeloHourlyRateForMonth(monthKey) {
+  const income = state.incomes.find((item) => item.month === monthKey && item.type === "freelo");
   return Number(income?.hourlyRate) || FRELO_RATE_USD;
 }
 
 function materializeFixedIncomes(nextState) {
-  const previousKey = previousMonthKey();
+  const legacyPayTypes = new Set(["first_half", "first_discount", "second_half", "second_discount"]);
+  nextState.incomes = nextState.incomes.filter((income) => !(
+    income.locked && legacyPayTypes.has(income.type) && income.month >= currentMonthKey && Number(income.amountOriginal) === 0
+  ));
   const defaults = [
-    { type: "first_half", date: monthDate(previousKey, 15), amountOriginal: 0, currency: "USD" },
-    { type: "first_discount", date: monthDate(previousKey, 15), amountOriginal: 0, currency: "USD" },
-    { type: "second_half", date: monthDate(selectedMonthKey, 1), amountOriginal: 0, currency: "USD" },
-    { type: "second_discount", date: monthDate(selectedMonthKey, 1), amountOriginal: 0, currency: "USD" },
-    { type: "health", date: monthDate(selectedMonthKey, 1), amountOriginal: 0, currency: "USD" },
-    {
-      type: "freelo",
-      date: monthDate(selectedMonthKey, 15),
-      amountOriginal: freeloIncomeAmount(nextState.freelo, FRELO_RATE_USD),
-      currency: "USD",
-      hourlyRate: FRELO_RATE_USD,
-      info: `${FRELO_RATE_USD} USD/h`
-    }
+    { type: "health", date: monthDate(selectedMonthKey, 1), amountOriginal: 0, currency: "USD" }
   ];
 
   defaults.forEach((item) => {
+    if (nextState.deletedIncomeKeys.includes(`${selectedMonthKey}:${item.type}`)) return;
     const exists = nextState.incomes.some((income) => income.month === selectedMonthKey && income.type === item.type);
     if (exists) return;
     nextState.incomes.push(normalizeIncome({
@@ -230,12 +410,7 @@ function materializeFixedIncomes(nextState) {
     }));
   });
 
-  const freeloIncome = nextState.incomes.find((income) => income.month === selectedMonthKey && income.type === "freelo");
-  if (freeloIncome && !freeloIncome.manualOverride) {
-    const hourlyRate = Number(freeloIncome.hourlyRate || FRELO_RATE_USD);
-    freeloIncome.amountOriginal = freeloIncomeAmount(nextState.freelo, hourlyRate);
-    freeloIncome.info = `${formatNumber(hourlyRate)} USD/h`;
-  }
+  refreshFreeloIncome(nextState, selectedMonthKey);
 }
 
 function materializeRecurringExpenses(nextState) {
@@ -250,17 +425,131 @@ function materializeRecurringExpenses(nextState) {
       const key = `${recurringRoot}:${selectedMonthKey}`;
       if (existingKeys.has(key)) return;
       const day = expense.dueDate.slice(8, 10);
+      const id = crypto.randomUUID();
       nextState.expenses.push({
         ...expense,
-        id: crypto.randomUUID(),
+        id,
+        debtRootId: id,
         dueDate: `${selectedMonthKey}-${day}`,
         status: "Pendiente",
+        paidAmountOriginal: 0,
+        payments: [],
+        isCarryover: false,
         recurringSourceId: recurringRoot,
         paidDate: undefined,
         paidRate: undefined
       });
       existingKeys.add(key);
     });
+}
+
+function expensePaidOriginal(expense) {
+  const total = Number(expense.amountOriginal) || 0;
+  const paid = expense.paidAmountOriginal == null
+    ? (expense.status === "Abonado" ? total : 0)
+    : Number(expense.paidAmountOriginal) || 0;
+  return Math.min(Math.max(paid, 0), total);
+}
+
+function formatExpenseOriginal(expense, amount) {
+  return expense.currency === "USD" ? formatUsd(amount) : formatArs(amount);
+}
+
+function expenseRemainingOriginal(expense) {
+  return Math.max((Number(expense.amountOriginal) || 0) - expensePaidOriginal(expense), 0);
+}
+
+function debtRootId(expense) {
+  return expense.debtRootId || expense.id;
+}
+
+function materializeDebtCarryovers(nextState) {
+  let previousCount;
+  do {
+    previousCount = nextState.expenses.length;
+    const occurrences = new Set(nextState.expenses.map((expense) => `${debtRootId(expense)}:${expense.dueDate?.slice(0, 7)}`));
+    nextState.expenses = nextState.expenses.filter((expense) => {
+      if (!expense.isCarryover) return true;
+      const carryMonthKey = expense.dueDate?.slice(0, 7);
+      return carryMonthKey && occurrences.has(`${debtRootId(expense)}:${previousMonthKey(carryMonthKey)}`);
+    });
+  } while (nextState.expenses.length !== previousCount);
+
+  const sourceMonthKey = previousMonthKey(selectedMonthKey);
+  const currentRoots = new Set(nextState.expenses
+    .filter((expense) => expense.dueDate?.startsWith(selectedMonthKey))
+    .map(debtRootId));
+  const latestByRoot = new Map();
+
+  nextState.expenses.forEach((expense) => {
+    const expenseMonth = expense.dueDate?.slice(0, 7);
+    if (expenseMonth !== sourceMonthKey) return;
+    const root = debtRootId(expense);
+    if (currentRoots.has(root)) return;
+    const previous = latestByRoot.get(root);
+    if (!previous || expense.dueDate > previous.dueDate) latestByRoot.set(root, expense);
+  });
+
+  latestByRoot.forEach((previous, root) => {
+    const balance = expenseRemainingOriginal(previous);
+    if (balance <= 0) return;
+    const day = Number(previous.dueDate.slice(8, 10)) || 1;
+    const [year, month] = selectedMonthKey.split("-").map(Number);
+    const lastDay = new Date(year, month, 0).getDate();
+    const dueDate = monthDate(selectedMonthKey, Math.min(day, lastDay));
+    const nextId = crypto.randomUUID();
+    nextState.expenses.push({
+      ...previous,
+      id: nextId,
+      debtRootId: root,
+      debtParentId: previous.id,
+      originDueDate: previous.originDueDate || previous.dueDate,
+      dueDate,
+      amountOriginal: balance,
+      amountArs: previous.currency === "USD" ? balance * (previous.manualRate || getRateFor(dueDate)) : balance,
+      paidAmountOriginal: 0,
+      payments: [],
+      status: "Pendiente",
+      isDebt: true,
+      isCarryover: true,
+      recurring: false,
+      paidDate: undefined,
+      paidRate: undefined
+    });
+  });
+}
+
+function reconcileDebtCarryovers(nextState, root) {
+  const chain = nextState.expenses
+    .filter((expense) => debtRootId(expense) === root)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  let balance = null;
+  const removeIds = new Set();
+
+  chain.forEach((expense) => {
+    if (!expense.isCarryover) {
+      balance = expenseRemainingOriginal(expense);
+      return;
+    }
+    if (balance !== null && balance <= 0) {
+      removeIds.add(expense.id);
+      return;
+    }
+    if (balance !== null) {
+      expense.amountOriginal = balance;
+      expense.paidAmountOriginal = Math.min(expensePaidOriginal(expense), balance);
+      expense.amountArs = expense.currency === "USD" ? balance * (expense.manualRate || getRateFor(expense.dueDate)) : balance;
+      expense.status = expense.paidAmountOriginal >= balance ? "Abonado" : expense.paidAmountOriginal > 0 ? "Parcial" : "Pendiente";
+    }
+    balance = expenseRemainingOriginal(expense);
+  });
+
+  if (removeIds.size) nextState.expenses = nextState.expenses.filter((expense) => !removeIds.has(expense.id));
+}
+
+function reconcileAllDebtCarryovers(nextState) {
+  const roots = new Set(nextState.expenses.filter((expense) => expense.isCarryover).map(debtRootId));
+  roots.forEach((root) => reconcileDebtCarryovers(nextState, root));
 }
 
 function unique(items) {
@@ -329,21 +618,21 @@ function userDocRef(user = currentUser) {
 function profileFromFirebaseUser(user) {
   return {
     name: user.displayName || user.email?.split("@")[0] || "Usuario",
-    email: user.email || pendingLoginProfile?.email || "usuario@email.com"
+    email: user.email || "Cuenta de Google"
   };
 }
 
 async function loadRemoteState(user) {
-  const profile = pendingLoginProfile || profileFromFirebaseUser(user);
+  const profile = profileFromFirebaseUser(user);
   const snapshot = await getDoc(userDocRef(user));
+  if (isDemoMode) return;
   const remoteState = snapshot.exists() ? snapshot.data().state : null;
   state = normalizeState({
     ...clone(initialState),
     ...(remoteState || {}),
     user: remoteState?.user || profile
   });
-  if (pendingLoginProfile || !remoteState) await saveState({ immediate: true });
-  pendingLoginProfile = null;
+  if (!remoteState || state.expenses.length !== (remoteState.expenses || []).length) saveState();
 }
 
 function saveState(options = {}) {
@@ -351,7 +640,7 @@ function saveState(options = {}) {
 }
 
 function saveRemoteState(options = {}) {
-  if (!currentUser || !db) return Promise.resolve();
+  if (isDemoMode || !currentUser || !db) return Promise.resolve();
   clearTimeout(saveTimer);
   const write = async () => {
     await setDoc(userDocRef(), {
@@ -366,19 +655,37 @@ function saveRemoteState(options = {}) {
   return Promise.resolve();
 }
 
-async function loginUser(name, email) {
-  if (!auth) {
-    alert("Falta configurar Firebase para poder ingresar.");
-    return;
-  }
-  pendingLoginProfile = {
-    name: name.trim() || "Usuario",
-    email: email.trim() || "usuario@email.com"
-  };
-  const credential = await signInAnonymously(auth);
-  if (pendingLoginProfile.name) {
-    await updateProfile(credential.user, { displayName: pendingLoginProfile.name });
-  }
+function setLoginLoading(message, buttonLabel = "Conectando con Google…") {
+  const button = $("#googleLogin");
+  const demoButton = $("#demoLogin");
+  const status = $("#googleLoginStatus");
+  clearTimeout(loginStatusTimer);
+  loginRequestInProgress = true;
+  button.disabled = true;
+  demoButton.disabled = true;
+  button.classList.add("is-loading");
+  button.setAttribute("aria-busy", "true");
+  button.textContent = buttonLabel;
+  status.textContent = message;
+  status.hidden = false;
+  loginStatusTimer = setTimeout(() => {
+    status.textContent = "La carga está tardando más de lo habitual. No cierres la ventana; seguimos intentando conectar con tus datos…";
+  }, 8000);
+}
+
+function clearLoginLoading() {
+  const button = $("#googleLogin");
+  const demoButton = $("#demoLogin");
+  const status = $("#googleLoginStatus");
+  clearTimeout(loginStatusTimer);
+  loginRequestInProgress = false;
+  button.disabled = false;
+  demoButton.disabled = false;
+  button.classList.remove("is-loading");
+  button.removeAttribute("aria-busy");
+  button.textContent = "Continuar con Google";
+  status.hidden = true;
+  status.textContent = "";
 }
 
 async function loginWithGoogle() {
@@ -386,32 +693,58 @@ async function loginWithGoogle() {
     alert("Falta configurar Firebase para poder ingresar.");
     return;
   }
-  pendingLoginProfile = null;
-  const button = $("#googleLogin");
-  const status = $("#googleLoginStatus");
-  button.disabled = true;
-  button.classList.add("is-loading");
-  button.setAttribute("aria-busy", "true");
-  button.textContent = "Conectando con Google…";
-  status.textContent = "Estamos abriendo la ventana de Google. Puede tardar unos segundos…";
-  status.hidden = false;
+  setLoginLoading("Se abrió Google. Al terminar, cargaremos tus datos guardados…");
 
   try {
-    await signInWithPopup(auth, new GoogleAuthProvider());
-  } finally {
-    button.disabled = false;
-    button.classList.remove("is-loading");
-    button.removeAttribute("aria-busy");
-    button.textContent = "Seguir con Google";
-    status.hidden = true;
-    status.textContent = "";
+    const provider = new GoogleAuthProvider();
+    if (auth.currentUser?.isAnonymous) {
+      const credential = await linkWithPopup(auth.currentUser, provider);
+      currentUser = credential.user;
+      await loadRemoteState(credential.user);
+      if (isDemoMode) return;
+      authReady = true;
+      clearLoginLoading();
+      render();
+    } else {
+      await signInWithPopup(auth, provider);
+    }
+    if (!currentUser) setLoginLoading("Google confirmó el acceso. Esperando la carga de tu tablero…", "Cargando tu tablero…");
+  } catch (error) {
+    clearLoginLoading();
+    throw error;
+  }
+}
+
+async function enterDemo() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  clearLoginLoading();
+  isDemoMode = true;
+  currentUser = null;
+  selectedMonthKey = currentMonthKey;
+  state = createDemoState();
+  authReady = true;
+  render();
+  if (auth?.currentUser) {
+    try {
+      await signOut(auth);
+    } catch (error) {
+      console.error("No se pudo cerrar la sesión previa antes de abrir la demo", error);
+    }
   }
 }
 
 async function logoutUser() {
+  if (isDemoMode) {
+    isDemoMode = false;
+    currentUser = null;
+    selectedMonthKey = currentMonthKey;
+    state = normalizeState(clone(initialState));
+    render();
+    return;
+  }
   if (auth) await signOut(auth);
   currentUser = null;
-  pendingLoginProfile = null;
   state = normalizeState(clone(initialState));
   render();
 }
@@ -419,8 +752,8 @@ async function logoutUser() {
 function friendlyAuthError(error) {
   const code = error?.code || "";
   const messages = {
-    "auth/admin-restricted-operation": "Para entrar con nombre y mail tenes que habilitar Anonymous en Firebase Authentication > Sign-in method.",
-    "auth/operation-not-allowed": "Ese metodo de ingreso no esta habilitado en Firebase Authentication > Sign-in method.",
+    "auth/operation-not-allowed": "Habilitá Google en Firebase Authentication > Sign-in method.",
+    "auth/credential-already-in-use": "Ese Google ya está vinculado a otra cuenta de Luma. Ingresá con esa cuenta de Google.",
     "auth/unauthorized-domain": "Este dominio no esta autorizado en Firebase Authentication > Settings > Authorized domains.",
     "auth/popup-closed-by-user": "Se cerro la ventana de Google antes de terminar el ingreso.",
     "auth/network-request-failed": "No se pudo conectar con Firebase. Revisa la conexion e intenta de nuevo."
@@ -443,18 +776,32 @@ function initFirebase() {
   db = getFirestore(firebaseApp);
 
   onAuthStateChanged(auth, async (user) => {
+    if (isDemoMode) return;
     currentUser = user;
 
     if (!user) {
+      if (!loginRequestInProgress) clearLoginLoading();
       state = normalizeState(clone(initialState));
       authReady = true;
       render();
       return;
     }
 
+    if (user.isAnonymous) {
+      state = normalizeState(clone(initialState));
+      authReady = true;
+      clearLoginLoading();
+      $("#googleLoginStatus").textContent = "Para conservar tu tablero anterior, continuá con Google y lo vincularemos a esa cuenta.";
+      $("#googleLoginStatus").hidden = false;
+      render();
+      return;
+    }
+
+    setLoginLoading("Acceso confirmado. Estamos descargando tus gastos, ingresos y cotizaciones…", "Cargando tu tablero…");
     try {
       await loadRemoteState(user);
     } catch (error) {
+      if (isDemoMode) return;
       console.error("No se pudo cargar Firestore", error);
       state = normalizeState({
         ...clone(initialState),
@@ -463,6 +810,7 @@ function initFirebase() {
     }
 
     authReady = true;
+    clearLoginLoading();
     render();
   });
 }
@@ -524,6 +872,34 @@ function expenseArs(expense) {
   return expense.amountArs;
 }
 
+function expenseOutstandingArs(expense) {
+  const remaining = expenseRemainingOriginal(expense);
+  return expense.currency === "USD" ? remaining * effectiveRate(expense) : remaining;
+}
+
+function expenseOutstandingUsd(expense) {
+  const remaining = expenseRemainingOriginal(expense);
+  return expense.currency === "USD" ? remaining : remaining / effectiveRate(expense);
+}
+
+function expensePaidArs(expense) {
+  const paid = expensePaidOriginal(expense);
+  if (expense.currency !== "USD") return paid;
+  if (expense.payments?.length) {
+    return expense.payments.reduce((sum, payment) => sum + payment.amountOriginal * (payment.rate || effectiveRate(expense)), 0);
+  }
+  return paid * (expense.paidRate || effectiveRate(expense));
+}
+
+function expensePaidUsd(expense) {
+  const paid = expensePaidOriginal(expense);
+  if (expense.currency === "USD") return paid;
+  if (expense.payments?.length) {
+    return expense.payments.reduce((sum, payment) => sum + payment.amountOriginal / (payment.rate || effectiveRate(expense)), 0);
+  }
+  return paid / (expense.paidRate || effectiveRate(expense));
+}
+
 function incomeRate(income) {
   return income.manualRate || getRateFor(income.date);
 }
@@ -541,7 +917,7 @@ function incomeArs(income) {
 function signedIncomeAmount(type, amount) {
   const value = Number(amount) || 0;
   if (value === 0) return 0;
-  if (type === "first_discount" || type === "second_discount") return -Math.abs(value);
+  if (type === "discount" || type === "first_discount" || type === "second_discount") return -Math.abs(value);
   return value;
 }
 
@@ -554,16 +930,20 @@ function incomeSecondaryAmount(income) {
 }
 
 function expensePrimaryAmount(expense) {
-  return expense.currency === "USD" ? formatUsd(expense.amountOriginal) : formatArs(expenseArs(expense));
+  const amount = expense.status === "Parcial" ? expenseRemainingOriginal(expense) : expense.amountOriginal;
+  return expense.currency === "USD" ? formatUsd(amount) : formatArs(expense.currency === "USD" ? amount * effectiveRate(expense) : amount);
 }
 
 function expenseSecondaryAmount(expense) {
-  return expense.currency === "USD" ? formatArs(expenseArs(expense)) : formatUsd(expenseUsd(expense));
+  const amount = expense.status === "Parcial" ? expenseRemainingOriginal(expense) : expense.amountOriginal;
+  return expense.currency === "USD" ? formatArs(amount * effectiveRate(expense)) : formatUsd(amount / effectiveRate(expense));
 }
 
 function expenseCardMeta(expense) {
-  if (expense.status === "Abonado") return expenseSecondaryAmount(expense);
-  return `${expenseSecondaryAmount(expense)} - ${dueText(expense)}`;
+  const debtLabel = expense.isDebt ? "Deuda · " : "";
+  if (expense.status === "Abonado") return `${debtLabel}${expenseSecondaryAmount(expense)}`;
+  const remaining = expense.status === "Parcial" ? `Saldo ${expensePrimaryAmount(expense)} · ` : "";
+  return `${debtLabel}${remaining}${expenseSecondaryAmount(expense)} · ${dueText(expense)}`;
 }
 
 function expenseRateLabel(expense) {
@@ -594,14 +974,15 @@ function totals() {
   const totalArs = expenses.reduce((sum, item) => sum + expenseArs(item), 0);
   const totalUsd = expenses.reduce((sum, item) => sum + expenseUsd(item), 0);
   const paid = expenses.filter((item) => item.status === "Abonado");
-  const pending = expenses.filter((item) => item.status === "Pendiente");
-  const paidArs = paid.reduce((sum, item) => sum + expenseArs(item), 0);
-  const pendingArs = pending.reduce((sum, item) => sum + expenseArs(item), 0);
-  const pendingUsd = pending.reduce((sum, item) => sum + expenseUsd(item), 0);
+  const partial = expenses.filter((item) => item.status === "Parcial");
+  const pending = expenses.filter((item) => expenseRemainingOriginal(item) > 0);
+  const paidArs = expenses.reduce((sum, item) => sum + expensePaidArs(item), 0);
+  const pendingArs = pending.reduce((sum, item) => sum + expenseOutstandingArs(item), 0);
+  const pendingUsd = pending.reduce((sum, item) => sum + expenseOutstandingUsd(item), 0);
   const overdue = pending.filter((item) => dayDiff(item.dueDate) < 0);
   const income = incomeTotals(incomes);
   const availableUsd = income.totalUsd - totalUsd;
-  return { totalArs, totalUsd, paid, pending, paidArs, pendingArs, pendingUsd, overdue, availableUsd, income };
+  return { totalArs, totalUsd, paid, partial, pending, paidArs, pendingArs, pendingUsd, overdue, availableUsd, income };
 }
 
 function incomeTotals(incomes = state.incomes.filter((item) => item.date?.startsWith(selectedMonthKey) || item.month === selectedMonthKey)) {
@@ -642,14 +1023,16 @@ function render() {
 
   $("#loginScreen").classList.remove("active");
   $("#appShell").hidden = false;
+  $("#demoNotice").hidden = !isDemoMode;
+  $("#logoutLabel").textContent = isDemoMode ? "Salir de demo" : "Cerrar sesión";
+  $("#exportBtn").hidden = isDemoMode;
   $("#helloText").textContent = `Hola, ${state.user.name}`;
   $("#userInitials").textContent = initials(state.user.name);
-  $("#monthTitle").textContent = monthLabelFor(selectedMonthKey);
-  const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-  $("#nextMonth").disabled = selectedMonthKey >= currentMonthKey;
+  renderMonthPicker();
   $("#profileName").textContent = state.user.name;
   $("#profileEmail").textContent = state.user.email;
-  $("#linkGoogleBtn").hidden = !currentUser?.isAnonymous;
+  $("#incomeFrequencyMonthly").checked = incomeFrequencyFor(currentMonthKey) === "monthly";
+  $("#incomeFrequencyBiweekly").checked = incomeFrequencyFor(currentMonthKey) === "biweekly";
 
   renderDashboard();
   renderExpenses();
@@ -661,29 +1044,6 @@ function render() {
   renderStats();
   renderNotices();
   renderCatalogs();
-}
-
-async function linkGoogleAccount() {
-  if (!currentUser?.isAnonymous) return;
-  const button = $("#linkGoogleBtn");
-  button.disabled = true;
-  try {
-    await saveState({ immediate: true });
-    const credential = await linkWithPopup(currentUser, new GoogleAuthProvider());
-    currentUser = credential.user;
-    state.user = profileFromFirebaseUser(credential.user);
-    await saveState({ immediate: true });
-    render();
-    alert("Cuenta vinculada. Tus datos quedan asociados a Google para próximos ingresos.");
-  } catch (error) {
-    if (error?.code === "auth/credential-already-in-use" || error?.code === "auth/account-exists-with-different-credential") {
-      alert("Ese Google ya tiene una cuenta Luma. No se combinaron datos; ingresa con Google desde el inicio para abrir esa cuenta.");
-    } else {
-      alert(friendlyAuthError(error));
-    }
-  } finally {
-    button.disabled = false;
-  }
 }
 
 function renderExpenseDetail() {
@@ -755,13 +1115,25 @@ function renderExpenses() {
   const monthExpenses = state.expenses.filter((expense) => expense.dueDate?.startsWith(selectedMonthKey));
   const filtered = state.expenseFilter === "all"
     ? monthExpenses
-    : monthExpenses.filter((expense) => expense.status === state.expenseFilter);
-  const summaryArs = filtered.reduce((sum, expense) => sum + expenseArs(expense), 0);
-  const summaryUsd = filtered.reduce((sum, expense) => sum + expenseUsd(expense), 0);
+    : state.expenseFilter === "Pendiente"
+      ? monthExpenses.filter((expense) => expenseRemainingOriginal(expense) > 0 && expense.status !== "Parcial")
+      : monthExpenses.filter((expense) => expense.status === state.expenseFilter);
+  const summaryArs = filtered.reduce((sum, expense) => sum + (
+    state.expenseFilter === "Abonado" ? expensePaidArs(expense)
+      : state.expenseFilter === "Parcial" || state.expenseFilter === "Pendiente" ? expenseOutstandingArs(expense)
+        : expenseArs(expense)
+  ), 0);
+  const summaryUsd = filtered.reduce((sum, expense) => sum + (
+    state.expenseFilter === "Abonado" ? expensePaidUsd(expense)
+      : state.expenseFilter === "Parcial" || state.expenseFilter === "Pendiente" ? expenseOutstandingUsd(expense)
+        : expenseUsd(expense)
+  ), 0);
   const summaryLabel = state.expenseFilter === "Abonado"
     ? "Ya abonado"
     : state.expenseFilter === "Pendiente"
       ? "Falta pagar"
+      : state.expenseFilter === "Parcial"
+        ? "Saldo pendiente"
       : "Total del mes";
   $("#expensesSummaryLabel").textContent = summaryLabel;
   $("#expensesPendingTotal").textContent = formatArs(summaryArs);
@@ -812,7 +1184,7 @@ function renderIncomes() {
       <div class="payment-icon ${income.amountOriginal < 0 ? "danger" : "paid"}"><i class="fa-solid ${incomeIcon(income)}"></i></div>
       <div>
         <h3>${escapeHtml(income.detail)}</h3>
-        <p>${income.date} - ${income.currency}${income.info ? ` - ${escapeHtml(income.info)}` : ""}</p>
+        <p>Pago ${income.date} · ${income.periodStart} a ${income.periodEnd} · ${income.currency}${income.info ? ` · ${escapeHtml(income.info)}` : ""}</p>
       </div>
       <strong>${incomePrimaryAmount(income)}</strong>
     </button>
@@ -843,15 +1215,31 @@ function openIncomeDetail(id) {
   showView("incomeDetail");
 }
 
+function deleteIncomeRecord(id) {
+  const income = state.incomes.find((item) => item.id === id);
+  if (!income) return;
+  if (!window.confirm(`¿Eliminar el registro “${income.detail}”?`)) return;
+
+  if (income.locked) {
+    const key = `${income.month || income.date.slice(0, 7)}:${income.type}`;
+    if (!state.deletedIncomeKeys.includes(key)) state.deletedIncomeKeys.push(key);
+  }
+  state.incomes = state.incomes.filter((item) => item.id !== id);
+  selectedIncomeId = null;
+  isEditingIncome = false;
+  saveState();
+  showView("incomes");
+}
+
 function renderIncomeDetailContent(income) {
   $("#incomeDetailTitle").textContent = income.detail;
-  $("#incomeHeaderDeleteBtn").hidden = income.type !== "extra";
+  $("#incomeHeaderDeleteBtn").hidden = income.locked && !["payment", "discount"].includes(income.type);
   if (isEditingIncome) {
     const freeloRateFields = income.type === "freelo" ? `
         <div class="time-grid">
           <label>
             Horas mes anterior
-            <input name="freeloHours" type="number" value="${previousMonthFreeloHours()}" readonly>
+            <input name="freeloHours" type="number" value="${previousMonthFreeloHours(state.freelo, income.month)}" readonly>
           </label>
           <label>
             Precio hora
@@ -863,7 +1251,7 @@ function renderIncomeDetailContent(income) {
       <form class="form-card glass" data-income-form="${income.id}">
         <label>
           Descripción
-          <input name="detail" required value="${escapeHtml(income.detail)}" ${income.type !== "extra" ? "readonly" : ""}>
+          <input name="detail" required value="${escapeHtml(income.detail)}" ${income.locked && !["payment", "discount"].includes(income.type) ? "readonly" : ""}>
         </label>
         <div class="time-grid">
           <label>
@@ -880,6 +1268,10 @@ function renderIncomeDetailContent(income) {
         </div>
         ${freeloRateFields}
         <div class="time-grid">
+          <label>Período desde<input name="periodStart" type="date" required value="${income.periodStart}"></label>
+          <label>Período hasta<input name="periodEnd" type="date" required value="${income.periodEnd}"></label>
+        </div>
+        <div class="time-grid">
           <label>
             Fecha de pago
             <input name="date" type="date" required value="${income.date}">
@@ -892,6 +1284,7 @@ function renderIncomeDetailContent(income) {
         <div class="form-actions">
           <button class="ghost-btn" type="button" data-cancel-income-edit>Cancelar</button>
           <button class="primary-btn" type="submit">Guardar</button>
+          <button class="danger-btn" type="button" data-delete-income="${income.id}">Eliminar registro</button>
         </div>
       </form>
     `;
@@ -900,13 +1293,14 @@ function renderIncomeDetailContent(income) {
 
   $("#incomeDetailBody").innerHTML = `
     <div class="detail-summary">
-      <span class="status-chip paid-chip">${income.type === "extra" ? "Extra" : "Fijo"}</span>
+      <span class="status-chip paid-chip">${escapeHtml(INCOME_LABELS[income.type] || "Ingreso")}</span>
       <strong>${incomePrimaryAmount(income)}</strong>
       <p>${incomeSecondaryAmount(income)}</p>
     </div>
     <div class="detail-grid">
       <span>Tipo</span><strong>${escapeHtml(INCOME_LABELS[income.type] || income.type)}</strong>
-      <span>Fecha</span><strong>${income.date}</strong>
+      <span>Fecha de pago</span><strong>${income.date}</strong>
+      <span>Período</span><strong>${income.periodStart} – ${income.periodEnd}</strong>
       <span>Moneda</span><strong>${income.currency}</strong>
       <span>Cotización</span><strong>${formatArs(incomeRate(income))}</strong>
       ${income.info ? `<span>Info</span><strong>${escapeHtml(income.info)}</strong>` : ""}
@@ -916,10 +1310,10 @@ function renderIncomeDetailContent(income) {
 
 function renderFreelo() {
   const form = $("#freeloForm");
-  if (!form.elements.date.value) form.elements.date.value = `${selectedMonthKey}-03`;
+  if (!form.elements.date.value) form.elements.date.value = todayDateInput();
   const periodEntries = currentMonthFreelo();
   const totalHours = periodEntries.reduce((sum, entry) => sum + entry.hours, 0);
-  const hourlyRate = freeloHourlyRateForSelectedMonth();
+  const hourlyRate = freeloHourlyRateForMonth(shiftMonthKey(selectedMonthKey, 1));
   $("#freeloHours").textContent = `${formatNumber(totalHours)} h`;
   $("#freeloUsd").textContent = formatUsd(totalHours * hourlyRate);
   $("#freeloList").innerHTML = sortFreeloEntries(periodEntries)
@@ -942,7 +1336,8 @@ function renderFreeloDetail() {
   const form = $("#freeloDetailForm");
   const fields = form.elements;
   $("#freeloDetailHours").textContent = `${formatNumber(entry.hours)} h`;
-  $("#freeloDetailUsd").textContent = formatUsd(entry.hours * freeloHourlyRateForSelectedMonth());
+  const paymentMonthKey = shiftMonthKey(entry.date.slice(0, 7), 1);
+  $("#freeloDetailUsd").textContent = formatUsd(entry.hours * freeloHourlyRateForMonth(paymentMonthKey));
   $("#freeloDetailProjectSelect").innerHTML = optionsMarkup(unique([...activeProjectNames(), entry.project]));
   fields.task.value = entry.task;
   fields.project.value = entry.project;
@@ -1143,6 +1538,11 @@ function renderExpenseDetailContent(expense) {
           Categoria
           <select name="category" required>${optionsMarkup(categoryNames(), expense.category)}</select>
         </label>
+        <label class="switch-row">
+          <span><strong>Es una deuda</strong><small>Marcar una deuda anterior</small></span>
+          <input name="isDebt" type="checkbox" ${expense.isDebt ? "checked" : ""}>
+          <i aria-hidden="true"></i>
+        </label>
         <div class="time-grid">
           <label>
             Moneda
@@ -1172,6 +1572,7 @@ function renderExpenseDetailContent(expense) {
             Estado
             <select name="status" data-expense-status-select>
               <option ${expense.status === "Pendiente" ? "selected" : ""}>Pendiente</option>
+              <option ${expense.status === "Parcial" ? "selected" : ""}>Parcial</option>
               <option ${expense.status === "Abonado" ? "selected" : ""}>Abonado</option>
             </select>
           </label>
@@ -1185,9 +1586,24 @@ function renderExpenseDetailContent(expense) {
     return;
   }
 
+  const balance = expenseRemainingOriginal(expense);
+  const paymentHistory = (expense.payments || []).map((payment) => `
+    <span>${payment.date}</span><strong>${formatExpenseOriginal(expense, payment.amountOriginal)}</strong>
+  `).join("");
+  const partialPaymentForm = balance > 0 ? `
+    <form class="form-card glass partial-payment-form" data-partial-payment="${expense.id}">
+      <label>
+        Importe del pago (${expense.currency})
+        <input name="amount" type="number" min="0.01" max="${balance.toFixed(2)}" step="0.01" required>
+      </label>
+      <button class="ghost-btn" type="submit">Registrar pago parcial</button>
+    </form>
+  ` : "";
+
   $("#expenseDetailBody").innerHTML = `
     <div class="detail-summary">
       <span class="status-chip ${expense.status === "Abonado" ? "paid-chip" : ""}">${expense.status}</span>
+      ${expense.isDebt ? '<span class="status-chip debt-chip">Deuda</span>' : ""}
       <strong>${expensePrimaryAmount(expense)}</strong>
       <p>${expenseSecondaryAmount(expense)}</p>
     </div>
@@ -1195,11 +1611,16 @@ function renderExpenseDetailContent(expense) {
       <span>Categoria</span><strong>${escapeHtml(expense.category)}</strong>
       <span>Vence</span><strong>${expense.dueDate}</strong>
       <span>Moneda</span><strong>${expense.currency}</strong>
+      <span>Importe original</span><strong>${formatExpenseOriginal(expense, expense.amountOriginal)}</strong>
+      <span>Ya abonado</span><strong>${formatExpenseOriginal(expense, expensePaidOriginal(expense))}</strong>
+      <span>Saldo pendiente</span><strong>${formatExpenseOriginal(expense, balance)}</strong>
       <span>Cotización</span><strong>${expenseRateLabel(expense)}</strong>
       ${expense.paidDate ? `<span>Pagado</span><strong>${expense.paidDate}</strong>` : ""}
+      ${paymentHistory}
     </div>
+    ${partialPaymentForm}
     <button class="primary-btn" data-mark-paid="${expense.id}">
-      ${expense.status === "Abonado" ? "Marcar como pendiente" : "Marcar como pagado"}
+      ${expense.status === "Abonado" ? "Anular pagos y marcar pendiente" : "Pagar saldo completo"}
     </button>
   `;
 }
@@ -1209,16 +1630,39 @@ function toggleExpensePaid(id) {
   if (!expense) return;
   if (expense.status === "Abonado") {
     expense.status = "Pendiente";
+    expense.paidAmountOriginal = 0;
+    expense.payments = [];
     delete expense.paidRate;
     delete expense.paidDate;
   } else {
-    expense.status = "Abonado";
-    expense.paidRate = expense.manualRate || latestRate();
-    expense.paidDate = today.toISOString().slice(0, 10);
+    registerExpensePayment(expense, expenseRemainingOriginal(expense));
   }
+  reconcileDebtCarryovers(state, debtRootId(expense));
   saveState();
   render();
   openExpenseDetail(id);
+}
+
+function registerExpensePayment(expense, amount) {
+  const remaining = expenseRemainingOriginal(expense);
+  const paymentAmount = Number(amount);
+  if (!Number.isFinite(paymentAmount) || paymentAmount <= 0 || paymentAmount > remaining + 0.000001) return false;
+  const date = todayDateInput();
+  const rate = expense.manualRate || getRateFor(date);
+  expense.payments = Array.isArray(expense.payments) ? expense.payments : [];
+  expense.payments.push({ amountOriginal: paymentAmount, date, rate });
+  expense.paidAmountOriginal = Math.min(expense.amountOriginal, expensePaidOriginal(expense) + paymentAmount);
+  const balance = expenseRemainingOriginal(expense);
+  expense.status = balance <= 0.000001 ? "Abonado" : "Parcial";
+  if (expense.status === "Abonado") {
+    expense.paidDate = date;
+    expense.paidRate = rate;
+  } else {
+    delete expense.paidDate;
+    delete expense.paidRate;
+  }
+  reconcileDebtCarryovers(state, debtRootId(expense));
+  return true;
 }
 
 function openModal(id) {
@@ -1237,7 +1681,7 @@ function resetFreeloForm() {
   fields.project.value = "";
   fields.start.value = "21:00";
   fields.end.value = "23:00";
-  fields.date.value = `${selectedMonthKey}-03`;
+  fields.date.value = todayDateInput();
 }
 
 function closeModal(id) {
@@ -1349,7 +1793,7 @@ function exportBackup() {
     ]),
     [],
     ["Ingresos"],
-    ["Detalle", "Tipo", "Moneda", "Monto original", "Monto ARS", "Monto USD", "Fecha", "Cotización usada"],
+    ["Detalle", "Tipo", "Moneda", "Monto original", "Monto ARS", "Monto USD", "Fecha de pago", "Período desde", "Período hasta", "Cotización usada"],
     ...state.incomes.map((income) => [
       income.detail,
       INCOME_LABELS[income.type] || income.type,
@@ -1358,6 +1802,8 @@ function exportBackup() {
       incomeArs(income).toFixed(2),
       incomeUsd(income).toFixed(2),
       income.date,
+      income.periodStart,
+      income.periodEnd,
       incomeRate(income)
     ]),
     [],
@@ -1386,7 +1832,7 @@ document.addEventListener("click", (event) => {
 
   const actionButton = event.target.closest("[data-action]");
   if (actionButton?.dataset.action === "expense") {
-    $("#expenseForm").elements.dueDate.value = `${selectedMonthKey}-10`;
+    $("#expenseForm").elements.dueDate.value = todayDateInput();
     openModal("expenseModal");
   }
   if (actionButton?.dataset.action === "income") {
@@ -1394,7 +1840,7 @@ document.addEventListener("click", (event) => {
     openModal("incomeModal");
   }
   if (actionButton?.dataset.action === "dollar") {
-    $("#dollarForm").elements.date.value = monthDate(selectedMonthKey, 1);
+    $("#dollarForm").elements.date.value = todayDateInput();
     openModal("dollarModal");
   }
   if (actionButton?.dataset.action === "freelo") {
@@ -1462,6 +1908,11 @@ document.addEventListener("click", (event) => {
     renderIncomeDetail();
   }
 
+  const deleteIncome = event.target.closest("[data-delete-income]");
+  if (deleteIncome) {
+    deleteIncomeRecord(deleteIncome.dataset.deleteIncome);
+  }
+
   const deleteExpense = event.target.closest("[data-delete-expense]");
   if (deleteExpense) {
     state.expenses = state.expenses.filter((expense) => expense.id !== deleteExpense.dataset.deleteExpense);
@@ -1492,8 +1943,51 @@ function resetIncomeForm() {
   const fields = form.elements;
   form.reset();
   fields.currency.value = "ARS";
-  fields.date.value = monthDate(selectedMonthKey, 1);
+  const month = selectedMonthKey;
+  fields.date.value = month === currentMonthKey ? todayDateInput() : `${month}-01`;
+  fields.periodStart.value = `${month}-01`;
+  fields.periodEnd.value = `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`;
+  fields.type.value = "payment";
+  fields.detail.value = incomeFrequencyFor(selectedMonthKey) === "monthly" ? "Pago mensual" : "Pago quincenal";
 }
+
+$$('input[name="incomeFrequency"]').forEach((input) => input.addEventListener("change", (event) => {
+  state.incomeSettings.changes = state.incomeSettings.changes.filter((change) => change.from !== currentMonthKey);
+  state.incomeSettings.changes.push({ from: currentMonthKey, frequency: event.currentTarget.value });
+  state.incomeSettings.changes.sort((a, b) => a.from.localeCompare(b.from));
+  saveState();
+}));
+
+$("#incomeForm").elements.type.addEventListener("change", (event) => {
+  const type = event.currentTarget.value;
+  const defaults = {
+    payment: incomeFrequencyFor(selectedMonthKey) === "monthly" ? "Pago mensual" : "Pago quincenal",
+    extra: "Ingreso extra",
+    health: "Seguro de salud",
+    freelo: "Freelo",
+    discount: "Descuento"
+  };
+  const fields = $("#incomeForm").elements;
+  fields.detail.value = defaults[type];
+  if (type === "freelo") {
+    fields.currency.value = "USD";
+    updateFreeloIncomeFormAmount();
+  }
+});
+
+function updateFreeloIncomeFormAmount() {
+  const fields = $("#incomeForm").elements;
+  if (fields.type.value !== "freelo" || !fields.date.value) return;
+  const paymentMonthKey = fields.date.value.slice(0, 7);
+  const workMonthKey = previousMonthKey(paymentMonthKey);
+  const hourlyRate = freeloHourlyRateForMonth(paymentMonthKey);
+  fields.amount.value = freeloIncomeAmount(state.freelo, hourlyRate, paymentMonthKey).toFixed(2);
+  fields.currency.value = "USD";
+  fields.periodStart.value = monthDate(workMonthKey, 1);
+  fields.periodEnd.value = monthDate(workMonthKey, new Date(Number(workMonthKey.slice(0, 4)), Number(workMonthKey.slice(5, 7)), 0).getDate());
+}
+
+$("#incomeForm").elements.date.addEventListener("change", updateFreeloIncomeFormAmount);
 
 $("#expenseHeaderEditBtn").addEventListener("click", () => {
   if (!selectedExpenseId) return;
@@ -1518,16 +2012,17 @@ $("#incomeHeaderEditBtn").addEventListener("click", () => {
 $("#incomeHeaderDeleteBtn").addEventListener("click", () => {
   if (!selectedIncomeId) return;
   const income = state.incomes.find((item) => item.id === selectedIncomeId);
-  if (!income || income.type !== "extra") return;
-  state.incomes = state.incomes.filter((item) => item.id !== selectedIncomeId);
-  selectedIncomeId = null;
-  saveState();
-  showView("incomes");
+  if (!income || (income.locked && !["payment", "discount"].includes(income.type))) return;
+  deleteIncomeRecord(selectedIncomeId);
 });
 
 $("#freeloHeaderDeleteBtn").addEventListener("click", () => {
   if (!selectedFreeloId) return;
+  const entry = state.freelo.find((item) => item.id === selectedFreeloId);
+  const paymentMonthKey = entry ? shiftMonthKey(entry.date.slice(0, 7), 1) : null;
   state.freelo = state.freelo.filter((entry) => entry.id !== selectedFreeloId);
+  materializeFixedIncomes(state);
+  if (paymentMonthKey) refreshFreeloIncome(state, paymentMonthKey);
   selectedFreeloId = null;
   saveState();
   showView("freelo");
@@ -1554,10 +2049,22 @@ document.addEventListener("input", (event) => {
   if (!hourlyRateInput) return;
   const form = hourlyRateInput.closest("[data-income-form]");
   if (!form?.elements.amount) return;
-  form.elements.amount.value = freeloIncomeAmount(state.freelo, Number(hourlyRateInput.value) || 0).toFixed(2);
+  const income = state.incomes.find((item) => item.id === form.dataset.incomeForm);
+  form.elements.amount.value = freeloIncomeAmount(state.freelo, Number(hourlyRateInput.value) || 0, income?.month || selectedMonthKey).toFixed(2);
 });
 
 document.addEventListener("submit", (event) => {
+  const partialPaymentForm = event.target.closest("[data-partial-payment]");
+  if (partialPaymentForm) {
+    event.preventDefault();
+    const expense = state.expenses.find((item) => item.id === partialPaymentForm.dataset.partialPayment);
+    if (!expense || !registerExpensePayment(expense, partialPaymentForm.elements.amount.value)) return;
+    saveState();
+    render();
+    openExpenseDetail(expense.id);
+    return;
+  }
+
   const expenseEditForm = event.target.closest("[data-expense-form]");
   if (expenseEditForm) {
     event.preventDefault();
@@ -1567,21 +2074,41 @@ document.addEventListener("submit", (event) => {
     const currency = fields.currency.value;
     const amountOriginal = Number(fields.amount.value);
     const rate = Number(fields.rate.value) || getRateFor(fields.dueDate.value);
+    const previousCurrency = expense.currency;
+    const previousAmount = Number(expense.amountOriginal) || 0;
+    const previousPaid = expensePaidOriginal(expense);
+    if (previousCurrency !== currency) {
+      expense.paidAmountOriginal = 0;
+      expense.payments = [];
+    } else {
+      expense.paidAmountOriginal = Math.min(previousPaid, amountOriginal);
+    }
     expense.detail = fields.detail.value.trim();
     expense.category = fields.category.value;
     expense.currency = currency;
     expense.amountOriginal = amountOriginal;
     expense.amountArs = currency === "USD" ? amountOriginal * rate : amountOriginal;
     expense.dueDate = fields.dueDate.value;
-    expense.status = fields.status.value;
+    expense.isDebt = fields.isDebt.checked;
     expense.manualRate = rate;
+    if (fields.status.value === "Abonado") {
+      expense.paidAmountOriginal = amountOriginal;
+      expense.payments = [{ amountOriginal, date: fields.paidDate?.value || todayDateInput(), rate }];
+    } else if (fields.status.value === "Pendiente") {
+      expense.paidAmountOriginal = 0;
+      expense.payments = [];
+    } else if (previousCurrency === currency && previousAmount > 0) {
+      expense.paidAmountOriginal = Math.min(expense.paidAmountOriginal, amountOriginal);
+    }
+    expense.status = expensePaidOriginal(expense) >= amountOriginal && amountOriginal > 0 ? "Abonado" : expensePaidOriginal(expense) > 0 ? "Parcial" : "Pendiente";
     if (expense.status === "Abonado") {
       expense.paidRate = rate;
-      expense.paidDate = fields.paidDate?.value || today.toISOString().slice(0, 10);
+      expense.paidDate = fields.paidDate?.value || todayDateInput();
     } else {
       delete expense.paidRate;
       delete expense.paidDate;
     }
+    reconcileDebtCarryovers(state, debtRootId(expense));
     isEditingExpense = false;
     saveState();
     render();
@@ -1595,7 +2122,7 @@ document.addEventListener("submit", (event) => {
     const income = state.incomes.find((item) => item.id === incomeEditForm.dataset.incomeForm);
     if (!income) return;
     const fields = incomeEditForm.elements;
-    income.detail = income.type === "extra" ? fields.detail.value.trim() : INCOME_LABELS[income.type];
+    income.detail = (!income.locked || ["payment", "discount"].includes(income.type)) ? fields.detail.value.trim() : INCOME_LABELS[income.type];
     income.currency = fields.currency.value;
     if (income.type === "freelo") {
       income.hourlyRate = Number(fields.hourlyRate.value) || 0;
@@ -1605,6 +2132,8 @@ document.addEventListener("submit", (event) => {
       income.amountOriginal = signedIncomeAmount(income.type, fields.amount.value);
     }
     income.date = fields.date.value;
+    income.periodStart = fields.periodStart.value;
+    income.periodEnd = fields.periodEnd.value;
     income.month = income.date.slice(0, 7);
     income.manualRate = Number(fields.rate.value) || getRateFor(fields.date.value);
     if (income.type === "freelo") income.manualOverride = true;
@@ -1627,15 +2156,17 @@ document.addEventListener("submit", (event) => {
   openExpenseDetail(expense.id);
 });
 
-$("#loginForm").addEventListener("submit", (event) => {
-  event.preventDefault();
-  loginUser($("#loginName").value, $("#loginEmail").value)
-    .catch((error) => alert(friendlyAuthError(error)));
-});
-
 $("#googleLogin").addEventListener("click", () => {
   loginWithGoogle()
     .catch((error) => alert(friendlyAuthError(error)));
+});
+
+$("#demoLogin").addEventListener("click", () => {
+  enterDemo();
+});
+
+$("#exitDemo").addEventListener("click", () => {
+  logoutUser();
 });
 
 $("#expenseFilter").addEventListener("click", (event) => {
@@ -1675,13 +2206,18 @@ $("#expenseForm").addEventListener("submit", (event) => {
     amountArs,
     dueDate: fields.dueDate.value,
     status: fields.status.value,
+    isDebt: fields.isDebt.checked,
+    paidAmountOriginal: fields.status.value === "Abonado" ? amountOriginal : 0,
+    payments: fields.status.value === "Abonado" ? [{ amountOriginal, date: todayDateInput(), rate: getRateFor(fields.dueDate.value) }] : [],
     recurring: fields.recurring.checked
   });
+  materializeDebtCarryovers(state);
   form.reset();
-  fields.dueDate.value = `${selectedMonthKey}-10`;
+  fields.dueDate.value = todayDateInput();
   fields.currency.value = "ARS";
   fields.status.value = "Pendiente";
   fields.recurring.checked = false;
+  fields.isDebt.checked = false;
   closeModal("expenseModal");
   saveState();
   render();
@@ -1691,14 +2227,22 @@ $("#incomeForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const fields = form.elements;
+  const isFreelo = fields.type.value === "freelo";
+  const paymentMonthKey = fields.date.value.slice(0, 7);
+  const workMonthKey = previousMonthKey(paymentMonthKey);
+  const hourlyRate = isFreelo ? freeloHourlyRateForMonth(paymentMonthKey) : null;
   state.incomes.push(normalizeIncome({
     id: crypto.randomUUID(),
-    month: fields.date.value.slice(0, 7),
-    type: "extra",
+    month: paymentMonthKey,
+    type: fields.type.value,
     detail: fields.detail.value.trim(),
     currency: fields.currency.value,
-    amountOriginal: Number(fields.amount.value),
+    amountOriginal: isFreelo ? freeloIncomeAmount(state.freelo, hourlyRate, paymentMonthKey) : signedIncomeAmount(fields.type.value, fields.amount.value),
     date: fields.date.value,
+    periodStart: isFreelo ? monthDate(workMonthKey, 1) : fields.periodStart.value,
+    periodEnd: isFreelo ? monthDate(workMonthKey, new Date(Number(workMonthKey.slice(0, 4)), Number(workMonthKey.slice(5, 7)), 0).getDate()) : fields.periodEnd.value,
+    hourlyRate: hourlyRate || undefined,
+    info: isFreelo ? `${formatNumber(hourlyRate)} USD/h · horas de ${workMonthKey}` : fields.type.value === "payment" ? (incomeFrequencyFor(paymentMonthKey) === "monthly" ? "Pago mensual" : "Pago quincenal") : "",
     manualRate: getRateFor(fields.date.value)
   }));
   closeModal("incomeModal");
@@ -1733,6 +2277,7 @@ $("#freeloForm").addEventListener("submit", (event) => {
     hours
   });
   materializeFixedIncomes(state);
+  refreshFreeloIncome(state, shiftMonthKey(fields.date.value.slice(0, 7), 1));
   closeModal("freeloModal");
   saveState();
   render();
@@ -1742,6 +2287,7 @@ $("#freeloDetailForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const entry = state.freelo.find((item) => item.id === selectedFreeloId);
   if (!entry) return;
+  const previousPaymentMonthKey = shiftMonthKey(entry.date.slice(0, 7), 1);
   const fields = event.currentTarget.elements;
   entry.task = fields.task.value.trim();
   entry.project = fields.project.value;
@@ -1750,6 +2296,8 @@ $("#freeloDetailForm").addEventListener("submit", (event) => {
   entry.end = fields.end.value;
   entry.hours = calculateHours(fields.start.value, fields.end.value);
   materializeFixedIncomes(state);
+  refreshFreeloIncome(state, previousPaymentMonthKey);
+  refreshFreeloIncome(state, shiftMonthKey(entry.date.slice(0, 7), 1));
   saveState();
   render();
 });
@@ -1767,8 +2315,6 @@ $("#notificationsBtn").addEventListener("click", () => {
 
 $("#exportBtn").addEventListener("click", exportBackup);
 
-$("#linkGoogleBtn").addEventListener("click", linkGoogleAccount);
-
 $("#logoutBtn").addEventListener("click", () => {
   logoutUser()
     .catch((error) => alert(friendlyAuthError(error)));
@@ -1780,11 +2326,11 @@ $$("dialog").forEach((dialog) => {
   });
 });
 
-$("#expenseForm").elements.dueDate.value = `${selectedMonthKey}-10`;
+$("#expenseForm").elements.dueDate.value = todayDateInput();
 $("#expenseForm").elements.currency.value = "ARS";
-$("#incomeForm").elements.date.value = monthDate(selectedMonthKey, 1);
+$("#incomeForm").elements.date.value = todayDateInput();
 $("#incomeForm").elements.currency.value = "ARS";
-$("#dollarForm").elements.date.value = today.toISOString().slice(0, 10);
+$("#dollarForm").elements.date.value = todayDateInput();
 $("#dollarForm").elements.rate.value = latestRate();
 
 initFirebase();
