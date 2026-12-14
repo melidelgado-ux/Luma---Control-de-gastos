@@ -658,11 +658,14 @@ function saveRemoteState(options = {}) {
 function setLoginLoading(message, buttonLabel = "Conectando con Google…") {
   const button = $("#googleLogin");
   const demoButton = $("#demoLogin");
+  const loginInfo = $("#loginInfo");
   const status = $("#googleLoginStatus");
   clearTimeout(loginStatusTimer);
   loginRequestInProgress = true;
   button.disabled = true;
   demoButton.disabled = true;
+  demoButton.hidden = true;
+  loginInfo.hidden = true;
   button.classList.add("is-loading");
   button.setAttribute("aria-busy", "true");
   button.textContent = buttonLabel;
@@ -676,11 +679,14 @@ function setLoginLoading(message, buttonLabel = "Conectando con Google…") {
 function clearLoginLoading() {
   const button = $("#googleLogin");
   const demoButton = $("#demoLogin");
+  const loginInfo = $("#loginInfo");
   const status = $("#googleLoginStatus");
   clearTimeout(loginStatusTimer);
   loginRequestInProgress = false;
   button.disabled = false;
   demoButton.disabled = false;
+  demoButton.hidden = false;
+  loginInfo.hidden = false;
   button.classList.remove("is-loading");
   button.removeAttribute("aria-busy");
   button.textContent = "Continuar con Google";
