@@ -5,6 +5,7 @@
 `index.html` declara las vistas y formularios; `app.js` enlaza controles, mantiene el estado y renderiza el contenido.
 
 - Inicio: disponible en USD/ARS, porcentaje libre, métricas y próximos pagos.
+- Selector de mes en el encabezado: permite navegar por periodos anteriores y no avanzar más allá del mes actual.
 - Gastos: filtros, agrupación por categoría, vencimientos, recurrencia, pagos y detalle.
 - Ingresos: registros en ARS o USD, detalle y tipos fijos/extra.
 - Freelo: tareas con fecha y horas; el ingreso de freelo deriva del mes anterior.
@@ -24,9 +25,9 @@ El botón de acceso con nombre/email usa autenticación anónima y actualiza el 
 
 - Los montos se presentan en pesos argentinos y dólares estadounidenses.
 - El tipo de cambio se consulta por fecha desde los registros guardados.
-- Los ingresos fijos se materializan para el mes configurado en el código.
+- El periodo inicial se deriva de la fecha actual; los cálculos y registros visibles siguen el mes seleccionado.
 - Las horas freelance del mes anterior se multiplican por una tarifa base de USD 10/h, con override manual previsto en el registro de ingreso.
-- Los gastos recurrentes generan una instancia para el mes configurado.
+- Los gastos recurrentes generan una instancia para el mes seleccionado.
 
 ## Implementación
 
@@ -38,4 +39,4 @@ El botón de acceso con nombre/email usa autenticación anónima y actualiza el 
 
 ## Consideraciones al retomar
 
-`today`, `monthKey`, `monthLabel` y varios valores iniciales de fecha están fijados a junio de 2026 en el código. Confirmar la intención antes de cambiar el comportamiento mensual; no asumir que la fecha del dispositivo gobierna actualmente todos los cálculos.
+El periodo inicial depende de la fecha del dispositivo; `selectedMonthKey` conserva la selección visible. Antes de cambiar esta lógica, revisar cómo afecta ingresos fijos, gastos recurrentes, formularios y exportación.

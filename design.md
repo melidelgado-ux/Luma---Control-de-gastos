@@ -9,6 +9,7 @@ Luma organiza en un solo tablero los gastos y pagos, ingresos, cotizaciones del 
 - **Lectura rápida:** el inicio prioriza saldo disponible, métricas y próximos pagos.
 - **Acciones directas:** gastos, cotización y horas freelance están a un toque desde el tablero.
 - **Contexto financiero visible:** montos en ARS y USD aparecen juntos cuando la conversión aporta contexto.
+- **Seguimiento mensual:** el encabezado permite recorrer periodos anteriores y consultar el tablero del mes seleccionado.
 - **Uso personal:** los datos se guardan asociados a la cuenta autenticada.
 - **Salida portable:** el perfil permite exportar un respaldo CSV para continuar el trabajo en Google Sheets.
 
