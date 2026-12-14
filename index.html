@@ -28,6 +28,7 @@
             </label>
             <button class="primary-btn" type="submit">Entrar a mi tablero</button>
             <button class="ghost-btn" type="button" id="googleLogin">Seguir con Google</button>
+            <p class="login-status" role="note">Usá Google para volver a tu mismo tablero en otros ingresos. El acceso con nombre y email crea una sesión temporal.</p>
             <p class="login-status" id="googleLoginStatus" role="status" aria-live="polite" hidden></p>
           </form>
         </section>
@@ -297,6 +298,7 @@
             </section>
 
             <section class="settings-card glass profile-actions-card">
+              <button class="google-btn" id="linkGoogleBtn" hidden>Vincular con Google para guardar tu cuenta</button>
               <button class="google-btn" id="exportBtn">Descargar backup para Sheets</button>
               <button class="logout-btn" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i> Cerrar sesión</button>
             </section>

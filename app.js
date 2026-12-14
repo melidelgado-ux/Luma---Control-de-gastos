@@ -5,6 +5,7 @@ import {
   onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
+  linkWithPopup,
   signOut,
   updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
@@ -648,6 +649,7 @@ function render() {
   $("#nextMonth").disabled = selectedMonthKey >= currentMonthKey;
   $("#profileName").textContent = state.user.name;
   $("#profileEmail").textContent = state.user.email;
+  $("#linkGoogleBtn").hidden = !currentUser?.isAnonymous;
 
   renderDashboard();
   renderExpenses();
@@ -659,6 +661,29 @@ function render() {
   renderStats();
   renderNotices();
   renderCatalogs();
+}
+
+async function linkGoogleAccount() {
+  if (!currentUser?.isAnonymous) return;
+  const button = $("#linkGoogleBtn");
+  button.disabled = true;
+  try {
+    await saveState({ immediate: true });
+    const credential = await linkWithPopup(currentUser, new GoogleAuthProvider());
+    currentUser = credential.user;
+    state.user = profileFromFirebaseUser(credential.user);
+    await saveState({ immediate: true });
+    render();
+    alert("Cuenta vinculada. Tus datos quedan asociados a Google para próximos ingresos.");
+  } catch (error) {
+    if (error?.code === "auth/credential-already-in-use" || error?.code === "auth/account-exists-with-different-credential") {
+      alert("Ese Google ya tiene una cuenta Luma. No se combinaron datos; ingresa con Google desde el inicio para abrir esa cuenta.");
+    } else {
+      alert(friendlyAuthError(error));
+    }
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderExpenseDetail() {
@@ -1741,6 +1766,8 @@ $("#notificationsBtn").addEventListener("click", () => {
 });
 
 $("#exportBtn").addEventListener("click", exportBackup);
+
+$("#linkGoogleBtn").addEventListener("click", linkGoogleAccount);
 
 $("#logoutBtn").addEventListener("click", () => {
   logoutUser()
