@@ -180,10 +180,33 @@ button {
   gap: 14px;
 }
 
+.month-toolbar {
+  display: flex;
+  justify-content: center;
+  padding: 14px 18px 0;
+}
+
 .user-pill {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.month-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.month-nav-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+}
+
+.month-nav-btn:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
 
 .avatar {
@@ -1377,6 +1400,33 @@ select option {
 .ghost-btn {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
+}
+
+.ghost-btn.is-loading {
+  cursor: wait;
+  opacity: 0.78;
+}
+
+.ghost-btn.is-loading::before {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  animation: login-spinner 0.7s linear infinite;
+}
+
+.login-status {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+@keyframes login-spinner {
+  to { transform: rotate(360deg); }
 }
 
 .danger-btn {

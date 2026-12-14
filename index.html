@@ -28,17 +28,25 @@
             </label>
             <button class="primary-btn" type="submit">Entrar a mi tablero</button>
             <button class="ghost-btn" type="button" id="googleLogin">Seguir con Google</button>
+            <p class="login-status" id="googleLoginStatus" role="status" aria-live="polite" hidden></p>
           </form>
         </section>
 
         <section class="app" id="appShell" hidden>
+          <div class="month-toolbar">
+            <div class="month-picker" aria-label="Elegir mes">
+              <button class="icon-btn month-nav-btn" type="button" id="previousMonth" aria-label="Mes anterior"><i class="fa-solid fa-chevron-left"></i></button>
+              <h1 id="monthTitle">Cargando mes…</h1>
+              <button class="icon-btn month-nav-btn" type="button" id="nextMonth" aria-label="Mes siguiente"><i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+          </div>
           <div class="app-screen view active" data-view="home">
             <header class="topbar">
               <div class="user-pill">
                 <div class="avatar" id="userInitials">U</div>
                 <div>
                   <p class="eyebrow" id="helloText">Hola</p>
-                  <h1 id="monthTitle">Junio 2026</h1>
+                  <h1>Tu tablero</h1>
                 </div>
               </div>
               <div class="top-actions">
