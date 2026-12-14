@@ -194,6 +194,11 @@ function freeloIncomeAmount(entries = state.freelo, hourlyRate = FRELO_RATE_USD)
   return previousMonthFreeloHours(entries) * hourlyRate;
 }
 
+function freeloHourlyRateForSelectedMonth() {
+  const income = state.incomes.find((item) => item.month === selectedMonthKey && item.type === "freelo");
+  return Number(income?.hourlyRate) || FRELO_RATE_USD;
+}
+
 function materializeFixedIncomes(nextState) {
   const previousKey = previousMonthKey();
   const defaults = [
@@ -889,8 +894,9 @@ function renderFreelo() {
   if (!form.elements.date.value) form.elements.date.value = `${selectedMonthKey}-03`;
   const periodEntries = currentMonthFreelo();
   const totalHours = periodEntries.reduce((sum, entry) => sum + entry.hours, 0);
+  const hourlyRate = freeloHourlyRateForSelectedMonth();
   $("#freeloHours").textContent = `${formatNumber(totalHours)} h`;
-  $("#freeloUsd").textContent = formatUsd(totalHours * 10);
+  $("#freeloUsd").textContent = formatUsd(totalHours * hourlyRate);
   $("#freeloList").innerHTML = sortFreeloEntries(periodEntries)
     .map((entry) => `
       <button class="payment-item payment-item-button" data-freelo-detail="${entry.id}">
@@ -911,7 +917,7 @@ function renderFreeloDetail() {
   const form = $("#freeloDetailForm");
   const fields = form.elements;
   $("#freeloDetailHours").textContent = `${formatNumber(entry.hours)} h`;
-  $("#freeloDetailUsd").textContent = formatUsd(entry.hours * 10);
+  $("#freeloDetailUsd").textContent = formatUsd(entry.hours * freeloHourlyRateForSelectedMonth());
   $("#freeloDetailProjectSelect").innerHTML = optionsMarkup(unique([...activeProjectNames(), entry.project]));
   fields.task.value = entry.task;
   fields.project.value = entry.project;
